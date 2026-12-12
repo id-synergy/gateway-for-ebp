@@ -56,6 +56,36 @@ class EbpClientTest extends TestCase
         });
     }
 
+    public function test_where_condition_est_protege_du_double_decodage_ebp(): void
+    {
+        $account = $this->connectedAccount();
+        $folder = EbpFolder::factory()->create(['ebp_account_id' => $account->id, 'folder_id' => '3691']);
+
+        Http::fake([
+            '*/gescom/api/v1/Items*' => Http::response(['results' => [], 'paging' => ['total' => 0]]),
+        ]);
+
+        $where = "type: CustomFilter\ncolumn: Id\noperator: Like\nvalueType: String\nvalue:\n  - '%A472+%'";
+        app(EbpClient::class)->get($account, $folder, 'gescom/api/v1/Items', ['Limit' => 10, 'WhereCondition' => $where]);
+
+        // EBP décode deux fois : on simule ses deux décodages sur l'URL réellement envoyée
+        // (parse_str fait le premier) et on doit retomber sur la valeur d'origine.
+        Http::assertSent(function ($request) use ($where) {
+            if (! str_contains($request->url(), '/Items')) {
+                return false;
+            }
+            $rawQuery = (string) parse_url($request->url(), PHP_URL_QUERY);
+            parse_str($rawQuery, $onceDecoded);
+
+            return str_contains($rawQuery, '%2525A472%252B%2525')
+                && urldecode($onceDecoded['WhereCondition']) === $where
+                && $onceDecoded['Limit'] === '10';
+        });
+
+        // Le journal garde la valeur lisible, non encodée.
+        $this->assertSame($where, \App\Models\RequestLog::latest('id')->first()->params['WhereCondition']);
+    }
+
     public function test_normalisation_extrait_data_et_paging(): void
     {
         $account = $this->connectedAccount();

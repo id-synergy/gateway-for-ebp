@@ -148,7 +148,12 @@ class WhereConditionTranslatorTest extends TestCase
         // OData échappe l'apostrophe en la doublant ; le YAML aussi.
         $yaml = $this->translator->translate("Caption eq 'L''Atelier'");
 
-        $this->assertStringContainsString("  - 'L''Atelier'", $yaml);
+        // Apostrophe doublée pour le SQL d'EBP, puis pour le YAML : quatre au total.
+        $this->assertStringContainsString("  - 'L''''Atelier'", $yaml);
+        $this->assertStringContainsString(
+            "  - '%d''''angle%'",
+            $this->translator->translate("contains(Caption,'d''angle')")
+        );
     }
 
     public function test_valeur_vide_reste_vide(): void
