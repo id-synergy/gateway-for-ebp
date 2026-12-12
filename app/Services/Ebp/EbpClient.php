@@ -92,6 +92,32 @@ class EbpClient
     }
 
     /**
+     * Protège `WhereCondition` contre le double décodage d'URL fait par EBP.
+     *
+     * EBP décode DEUX fois la valeur de ce paramètre. Un filtre `Like` de la forme `%A472%`
+     * arrive donc amputé : `%A4` est pris pour un octet encodé, et la recherche ne renvoie rien
+     * (constaté en réel pour tout motif commençant par deux caractères hexadécimaux : `%A472%`,
+     * `%97%`, `%de%`…). On encode ici une fois de plus `%` et `+`, la couche HTTP encodant
+     * ensuite normalement : après les deux décodages d'EBP, la valeur d'origine est intacte.
+     *
+     * Fait au plus près de l'envoi : le journal, la clé de cache et le mode démo gardent la
+     * valeur lisible.
+     *
+     * @param  array<string,mixed>  $query
+     * @return array<string,mixed>
+     */
+    protected function protectWhereCondition(array $query): array
+    {
+        foreach ($query as $key => $value) {
+            if (is_string($value) && strcasecmp((string) $key, 'WhereCondition') === 0) {
+                $query[$key] = str_replace(['%', '+'], ['%25', '%2B'], $value);
+            }
+        }
+
+        return $query;
+    }
+
+    /**
      * Exécute la requête via le régulateur de quota, avec gestion du 429 (backoff + retry).
      *
      * @param  array<string,mixed>  $query
@@ -104,6 +130,7 @@ class EbpClient
         }
 
         $url = rtrim($account->apiBaseUrl(), '/').'/'.ltrim($endpoint, '/');
+        $query = $this->protectWhereCondition($query);
         $attempt = 0;
 
         while (true) {

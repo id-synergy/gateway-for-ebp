@@ -405,9 +405,16 @@ class WhereConditionTranslator
         return implode("\n", $lines);
     }
 
-    /** Échappe une valeur pour une chaîne YAML entre apostrophes (`'` → `''`). */
+    /**
+     * Échappe une valeur pour le filtre EBP : une apostrophe devient QUATRE apostrophes.
+     *
+     * Deux niveaux s'empilent. EBP recopie la valeur telle quelle dans sa requête SQL : une
+     * apostrophe seule la casse (500 « Erreur requête SQL », constaté en réel sur `d'angle`),
+     * il faut donc la doubler pour SQL (`'` → `''`). Puis chaque apostrophe est doublée une
+     * seconde fois pour la chaîne YAML entre apostrophes.
+     */
     private function escapeYamlValue(string $value): string
     {
-        return str_replace("'", "''", $value);
+        return str_replace("'", "''''", $value);
     }
 }
