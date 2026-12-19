@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Laravel\Horizon\Horizon;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -19,11 +20,23 @@ use Symfony\Component\HttpFoundation\Response;
  * Tous les en-têtes sont configurables via config/ebp.php (section security.headers).
  * La CSP peut être déployée en mode report-only (observation sans blocage) avant
  * d'être passée en mode bloquant.
+ *
+ * Exception unique : le tableau de bord Horizon (réservé aux admins actifs). Son gabarit
+ * injecte ses styles et son script en ligne et compile ses vues Vue dans le navigateur
+ * (`new Function`). Sur ses seules pages, la CSP reçoit donc un nonce par requête, transmis
+ * à Horizon, plus `'unsafe-eval'` et la police de son gabarit (fonts.bunny.net). Partout
+ * ailleurs, la CSP reste stricte.
  */
 class SecurityHeaders
 {
+    /** Sources de la police chargée par le gabarit d'Horizon. */
+    private const HORIZON_FONT_HOST = 'https://fonts.bunny.net';
+
     public function handle(Request $request, Closure $next): Response
     {
+        // Le nonce doit être connu d'Horizon AVANT le rendu de sa vue.
+        $horizonNonce = $this->isHorizon($request) ? $this->horizonNonce() : null;
+
         $response = $next($request);
 
         $config = (array) config('ebp.security.headers', []);
@@ -47,10 +60,72 @@ class SecurityHeaders
                 ? 'Content-Security-Policy-Report-Only'
                 : 'Content-Security-Policy';
 
-            $this->setIfAbsent($response, $header, (string) $config['csp']);
+            $csp = (string) $config['csp'];
+            if ($horizonNonce !== null) {
+                $csp = $this->relaxForHorizon($csp, $horizonNonce);
+            }
+
+            $this->setIfAbsent($response, $header, $csp);
         }
 
         return $response;
+    }
+
+    /** La requête vise-t-elle le tableau de bord Horizon (pages et API interne) ? */
+    private function isHorizon(Request $request): bool
+    {
+        $path = trim((string) config('horizon.path', 'horizon'), '/');
+
+        return $path !== '' && $request->is($path, $path.'/*');
+    }
+
+    /** Génère un nonce pour cette requête et le transmet au gabarit d'Horizon. */
+    private function horizonNonce(): string
+    {
+        $nonce = base64_encode(random_bytes(18));
+        Horizon::cspNonce($nonce);
+
+        return $nonce;
+    }
+
+    /**
+     * Assouplit la CSP pour Horizon seulement : nonce + `'unsafe-eval'` sur script-src
+     * (script en ligne, gabarits Vue compilés dans le navigateur), police de son gabarit
+     * sur style-src et font-src. style-src garde son `'unsafe-inline'` : y ajouter un
+     * nonce le neutraliserait.
+     */
+    private function relaxForHorizon(string $csp, string $nonce): string
+    {
+        $csp = $this->addSources($csp, 'script-src', ["'nonce-{$nonce}'", "'unsafe-eval'"]);
+        $csp = $this->addSources($csp, 'style-src', [self::HORIZON_FONT_HOST]);
+
+        return $this->addSources($csp, 'font-src', [self::HORIZON_FONT_HOST]);
+    }
+
+    /**
+     * Ajoute des sources à une directive CSP ; si la directive n'existe pas, elle est créée
+     * à partir de `'self'` (sans elle, le navigateur retomberait sur default-src).
+     *
+     * @param  list<string>  $sources
+     */
+    private function addSources(string $csp, string $directive, array $sources): string
+    {
+        $parts = array_values(array_filter(array_map('trim', explode(';', $csp)), fn ($p) => $p !== ''));
+        $found = false;
+
+        foreach ($parts as $i => $part) {
+            $tokens = preg_split('/\s+/', $part);
+            if (strtolower($tokens[0]) === $directive) {
+                $parts[$i] = implode(' ', array_unique(array_merge($tokens, $sources)));
+                $found = true;
+            }
+        }
+
+        if (! $found) {
+            $parts[] = implode(' ', array_merge([$directive, "'self'"], $sources));
+        }
+
+        return implode('; ', $parts);
     }
 
     /**
