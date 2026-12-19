@@ -127,4 +127,67 @@ class SecurityHeadersTest extends TestCase
         $response->assertHeader('X-Frame-Options', 'DENY');
         $response->assertHeader('Content-Security-Policy');
     }
+
+    // --- Tableau de bord Horizon : seule exception à la CSP stricte ---
+
+    private function horizonCsp(): array
+    {
+        $response = $this->actingAs($this->admin())->get('/horizon');
+        $response->assertOk();
+
+        $csp = (string) $response->headers->get('Content-Security-Policy');
+        preg_match("/'nonce-([^']+)'/", $csp, $m);
+
+        return [$csp, $m[1] ?? null, $response->getContent()];
+    }
+
+    public function test_horizon_recoit_un_nonce_transmis_a_son_gabarit(): void
+    {
+        [$csp, $nonce, $html] = $this->horizonCsp();
+
+        $this->assertNotNull($nonce, 'La CSP d\'Horizon doit porter un nonce.');
+        // Le script en ligne et les styles d'Horizon portent ce même nonce.
+        $this->assertStringContainsString('<script type="module" nonce="'.$nonce.'"', $html);
+        $this->assertStringContainsString('<style nonce="'.$nonce.'"', $html);
+    }
+
+    public function test_horizon_autorise_eval_et_sa_police_sans_unsafe_inline_en_script(): void
+    {
+        [$csp] = $this->horizonCsp();
+
+        $this->assertMatchesRegularExpression("/script-src [^;]*'unsafe-eval'/", $csp);
+        $this->assertMatchesRegularExpression('#style-src [^;]*https://fonts\.bunny\.net#', $csp);
+        $this->assertMatchesRegularExpression('#font-src [^;]*https://fonts\.bunny\.net#', $csp);
+        $this->assertDoesNotMatchRegularExpression("/script-src [^;]*'unsafe-inline'/", $csp);
+        // Un nonce dans style-src neutraliserait son 'unsafe-inline' : il n'y est pas.
+        $this->assertDoesNotMatchRegularExpression("/style-src [^;]*'nonce-/", $csp);
+    }
+
+    public function test_le_nonce_horizon_change_a_chaque_requete(): void
+    {
+        [, $first] = $this->horizonCsp();
+        [, $second] = $this->horizonCsp();
+
+        $this->assertNotNull($first);
+        $this->assertNotSame($first, $second);
+    }
+
+    public function test_le_back_office_garde_la_csp_stricte(): void
+    {
+        $csp = (string) $this->actingAs($this->admin())->get('/admin')
+            ->headers->get('Content-Security-Policy');
+
+        $this->assertStringNotContainsString("'unsafe-eval'", $csp);
+        $this->assertStringNotContainsString("'nonce-", $csp);
+        $this->assertStringNotContainsString('fonts.bunny.net', $csp);
+    }
+
+    public function test_horizon_cree_script_src_si_la_csp_configuree_nen_a_pas(): void
+    {
+        config(['ebp.security.headers.csp' => "default-src 'self'"]);
+
+        [$csp, $nonce] = $this->horizonCsp();
+
+        $this->assertStringContainsString("script-src 'self' 'nonce-{$nonce}' 'unsafe-eval'", $csp);
+    }
 }
