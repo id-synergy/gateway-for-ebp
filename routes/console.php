@@ -20,8 +20,12 @@ Artisan::command('inspire', function () {
 // Renouvellement des tokens EBP (tous les comptes). Large marge sur les 30 j.
 Schedule::job(new RefreshEbpTokens)->everySixHours();
 
-// Purge des logs et résultats de jobs au-delà de la rétention (360 j).
+// Entretien des logs : purge au-delà de la rétention (365 j), compression gzip des corps
+// de plus d'un jour, plafond de taille (5 Go) sur les corps. Voir config ebp.retention.
 Schedule::command('ebp:logs:purge')->dailyAt('03:30');
+
+// Jobs de file en échec : supprimés au-delà de 30 jours (consultables d'ici là dans Horizon).
+Schedule::command('queue:prune-failed', ['--hours' => 720])->dailyAt('03:50');
 
 // Détection d'activité anormale (429, IP bloquées insistantes, échecs de login).
 // Cadence recommandée : toutes les 5 min. Avec une fenêtre de 15 min et un cooldown

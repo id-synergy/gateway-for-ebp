@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\Alerts\AlertType;
 use App\Services\Apps\RoutePatternCatalog;
 use App\Services\Ebp\QuotaRegulator;
+use App\Services\Logging\RequestLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -409,8 +410,8 @@ class AdminController extends Controller
         $log->load(['appToken', 'account', 'folder']);
 
         $body = null;
-        if ($log->response_body_path && Storage::disk('local')->exists($log->response_body_path)) {
-            $raw = Storage::disk('local')->get($log->response_body_path);
+        $raw = RequestLogger::readBody($log->response_body_path);
+        if ($raw !== null) {
             $decoded = json_decode($raw, true);
             $body = $decoded !== null ? json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : $raw;
         }
