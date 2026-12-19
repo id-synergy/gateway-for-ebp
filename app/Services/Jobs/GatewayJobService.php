@@ -8,6 +8,7 @@ use App\Models\AppToken;
 use App\Models\EbpAccount;
 use App\Models\EbpFolder;
 use App\Models\GatewayJob;
+use App\Services\Logging\RequestLogger;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Str;
 
@@ -142,7 +143,7 @@ class GatewayJobService
             return;
         }
 
-        $path = 'ebp-logs/job-results/'.now()->format('Y/m/d').'/'.$job->public_id.'.json';
+        $path = RequestLogger::JOB_RESULTS_DIR.'/'.now()->format('Y/m/d').'/'.$job->public_id.'.json';
         \Illuminate\Support\Facades\Storage::disk('local')->put($path, $json);
 
         $job->update(['result_path' => $path, 'result_inline' => null]);

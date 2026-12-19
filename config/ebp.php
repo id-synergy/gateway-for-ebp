@@ -133,12 +133,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Rétention (jours) — purge par le scheduler
+    | Rétention — purge, compression et plafond par le scheduler (ebp:logs:purge)
     |--------------------------------------------------------------------------
+    | On garde `logs_days` jours complets de logs OU `logs_max_mb` de corps de réponse
+    | (compressés), selon la limite atteinte en premier. Au-delà du plafond, les corps les
+    | plus anciens sont supprimés ; leurs métadonnées restent jusqu'à la fin de la rétention.
+    | 0 désactive la compression (`logs_compress_after_days`) ou le plafond (`logs_max_mb`).
     */
     'retention' => [
-        'logs_days' => (int) env('GATEWAY_LOG_RETENTION_DAYS', 360),
-        'job_results_days' => (int) env('GATEWAY_JOB_RESULT_RETENTION_DAYS', 360),
+        'logs_days' => (int) env('GATEWAY_LOG_RETENTION_DAYS', 365),
+        'logs_max_mb' => (int) env('GATEWAY_LOG_MAX_SIZE_MB', 5120),
+        'logs_compress_after_days' => (int) env('GATEWAY_LOG_COMPRESS_AFTER_DAYS', 1),
+        'job_results_days' => (int) env('GATEWAY_JOB_RESULT_RETENTION_DAYS', 365),
     ],
 
     /*
