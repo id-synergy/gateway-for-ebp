@@ -236,4 +236,30 @@ class ProxyRelayPerModuleTest extends TestCase
         // La trace interne d'EBP ne doit jamais fuiter vers l'app.
         $this->assertStringNotContainsString('Secret.Internal.Path', $response->getContent());
     }
+
+    public function test_le_resultat_d_export_pdf_est_relaye_tel_quel(): void
+    {
+        $pdf = "%PDF-1.7\n\x00\xFF binaire";
+        Http::fake(['*/export/api/v1/Result*' => Http::response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="export.pdf"',
+        ])]);
+
+        $r = $this->get('/export/api/v1/Result?exportId=abc', $this->auth())->assertOk();
+
+        $this->assertSame($pdf, $r->getContent());
+        $this->assertStringStartsWith('application/pdf', $r->headers->get('Content-Type'));
+        $this->assertStringContainsString('export.pdf', $r->headers->get('Content-Disposition'));
+    }
+
+    public function test_le_resultat_d_export_csv_est_relaye_tel_quel(): void
+    {
+        $csv = "Code;Libelle\nA1;Moteur\n";
+        Http::fake(['*/export/api/v1/Result*' => Http::response($csv, 200, ['Content-Type' => 'text/csv'])]);
+
+        $r = $this->get('/export/api/v1/Result?exportId=abc', $this->auth())->assertOk();
+
+        $this->assertSame($csv, $r->getContent());
+        $this->assertStringStartsWith('text/csv', $r->headers->get('Content-Type'));
+    }
 }

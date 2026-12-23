@@ -12,7 +12,6 @@ use App\Services\Ebp\GatewayCache;
 use App\Services\Ebp\MultipartBody;
 use App\Services\Ebp\WhereConditionTranslator;
 use App\Services\Jobs\GatewayJobService;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
@@ -39,7 +38,7 @@ class EbpProxyController extends Controller
     ) {}
 
     /** Point d'entrée unique : attrape tout chemin et le relaie vers EBP. */
-    public function handle(Request $request, string $path): JsonResponse
+    public function handle(Request $request, string $path): HttpResponse
     {
         $prefix = EbpPath::matchPrefix($path);
 
@@ -69,7 +68,7 @@ class EbpProxyController extends Controller
         $bypass = $this->cacheBypassed($request, $endpoint);
         $cacheKey = $this->cache->key($account, $folder, $endpoint, $query);
 
-        if ($ttl > 0 && ! $bypass) {
+        if ($ttl > 0 && ! $bypass && ! $this->returnsFile($endpoint)) {
             $cached = $this->cache->get($cacheKey);
             if ($cached !== null) {
                 return response()->json($cached + ['cached' => true]);
@@ -77,7 +76,10 @@ class EbpProxyController extends Controller
         }
 
         // 2. Bascule en job (lecture seule) si trop de requêtes en attente : 202 + jobId.
-        if ($isRead && $this->jobs->shouldQueue()) {
+        // Un résultat d'export est un fichier (PDF, CSV) : jamais en job ni en cache.
+        $isFile = $this->returnsFile($endpoint);
+
+        if ($isRead && ! $isFile && $this->jobs->shouldQueue()) {
             /** @var AppToken $token */
             $token = $request->attributes->get('app_token');
             $job = $this->jobs->dispatchRead($token, $account, $folder, ['endpoint' => $endpoint, 'query' => $query]);
@@ -97,6 +99,16 @@ class EbpProxyController extends Controller
         $body = $isRead ? null : $this->outgoingBody($request, $folder, str_contains($endpoint, '/Folders/'));
         $result = $this->client->send($account, $folder, $method, $endpoint, $query, $body);
 
+        // Réponse non JSON d'EBP (fichier d'export PDF, CSV…) : relayée telle quelle.
+        if (($result['is_json'] ?? true) === false) {
+            $headers = ['Content-Type' => $result['content_type'] ?: 'application/octet-stream'];
+            if (! empty($result['content_disposition'])) {
+                $headers['Content-Disposition'] = $result['content_disposition'];
+            }
+
+            return response($result['raw'], $result['status'] ?? HttpResponse::HTTP_OK, $headers);
+        }
+
         $payload = [
             'data' => $result['data'],
             'paging' => $result['paging'],
@@ -105,7 +117,7 @@ class EbpProxyController extends Controller
         ];
 
         if ($isRead) {
-            if ($ttl > 0 && ! $bypass) {
+            if ($ttl > 0 && ! $bypass && ! $isFile) {
                 $this->cache->put($cacheKey, $payload, $ttl);
             }
         } else {
@@ -317,4 +329,10 @@ class EbpProxyController extends Controller
             || str_contains(strtolower($request->header('Cache-Control', '')), 'no-cache');
     }
 
+
+    /** Endpoints dont la réponse est un fichier (résultat d'export PDF ou CSV). */
+    protected function returnsFile(string $endpoint): bool
+    {
+        return (bool) preg_match('#(^|/)export/api/v1/Result$#i', trim(parse_url($endpoint, PHP_URL_PATH) ?? $endpoint, '/'));
+    }
 }

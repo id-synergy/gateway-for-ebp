@@ -243,7 +243,27 @@ class EbpClient
             }
         }
 
-        return ['data' => $data, 'paging' => $paging, 'raw' => $raw];
+        // Corps non JSON (fichier d'export PDF, CSV…) : le contrôleur le relaie tel quel.
+        $contentType = (string) $response->header('Content-Type');
+        $isJson = $raw === '' || ($decoded !== null && ! $this->isFileContentType($contentType)) || $raw === 'null';
+
+        return [
+            'data' => $isJson ? $data : null,
+            'paging' => $paging,
+            'raw' => $raw,
+            'is_json' => $isJson,
+            'content_type' => $contentType,
+            'content_disposition' => $response->header('Content-Disposition') ?: null,
+        ];
+    }
+
+    /** Type de contenu d'un fichier (export PDF / CSV / binaire), jamais du JSON. */
+    protected function isFileContentType(string $contentType): bool
+    {
+        $type = strtolower(trim(explode(';', $contentType)[0]));
+
+        return $type !== '' && ! str_contains($type, 'json')
+            && (str_starts_with($type, 'application/') || str_starts_with($type, 'text/csv') || str_starts_with($type, 'text/plain'));
     }
 
     protected function backoff(Response $response, int $attempt): void
